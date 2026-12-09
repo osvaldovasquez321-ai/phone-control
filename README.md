@@ -99,7 +99,14 @@ En la app tocá **Copiar token**, volvé a Termux y ejecutá:
 bash scripts/link-app.sh
 ```
 
-El script lee el token del portapapeles (no se muestra), lo guarda en
+Si Android no deja leer el portapapeles desde Termux, usá el modo pegar:
+
+```bash
+bash scripts/link-app.sh --paste
+# pegá el token con el dedo (long-press → Pegar) y Enter
+```
+
+El script no muestra el token, lo guarda en
 `~/.config/phone-control/config.env` con permisos `600`, activa
 `backend=accessibility` y prueba la conexión. Si preferís hacerlo a mano,
 copiá el token y agregá estas líneas:

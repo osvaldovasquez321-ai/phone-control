@@ -16,10 +16,22 @@ mkdir -p "$(dirname "$CONFIG")"
 touch "$CONFIG"
 chmod 600 "$CONFIG"
 
-TOKEN="$(timeout 10 termux-clipboard-get 2>/dev/null | tr -d '[:space:]' || true)"
+TOKEN=""
+if [ "${1:-}" = "--paste" ] || [ "${1:-}" = "-p" ]; then
+  printf "Pegá el token y presioná Enter (no se muestra): " >&2
+  if ! IFS= read -rs TOKEN; then
+    echo >&2
+    echo "No pude leer el token." >&2
+    exit 1
+  fi
+  echo >&2
+else
+  TOKEN="$(timeout 10 termux-clipboard-get 2>/dev/null | tr -d '[:space:]' || true)"
+fi
+TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
 if ! printf '%s' "$TOKEN" | grep -Eq '^[0-9a-fA-F]{32}$'; then
-  echo "El portapapeles no tiene un token válido (32 caracteres hex)." >&2
-  echo "Abrí «Phone Control», tocá «Copiar token» y repetí el comando." >&2
+  echo "El token no es válido (deben ser 32 caracteres hex)." >&2
+  echo "En la app tocá «Copiar token» y ejecutá: bash scripts/link-app.sh --paste" >&2
   exit 1
 fi
 

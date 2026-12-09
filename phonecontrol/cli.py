@@ -16,6 +16,9 @@ from collections import deque
 from pathlib import Path
 
 from . import __version__, backend, server
+
+# El resto del código llama `adb.*`; en modo accesibilidad se delega a la app.
+adb = backend
 from .settings import CONFIG_PATH, load_config
 
 TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com(?![a-z0-9.-])")

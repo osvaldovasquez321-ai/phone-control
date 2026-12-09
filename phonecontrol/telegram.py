@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import adb
+from . import backend as adb
 
 API = "https://api.telegram.org/bot{token}/{method}"
 MAX_TEXT = 4000

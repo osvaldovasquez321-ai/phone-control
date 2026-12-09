@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">Permite al panel de Termux ver la pantalla y hacer toques en este teléfono.</string>
+</resources>

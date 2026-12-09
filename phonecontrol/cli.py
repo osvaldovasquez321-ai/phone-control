@@ -15,13 +15,13 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import __version__, adb, server
+from . import __version__, backend, server
+from .settings import CONFIG_PATH, load_config
 
 TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com(?![a-z0-9.-])")
 NGROK_RE = re.compile(
     r"https://[a-z0-9-]+\.ngrok(?:-free)?\.(?:app|dev|io)(?![a-z0-9.-])"
 )
-CONFIG_PATH = Path.home() / ".config" / "phone-control" / "config.env"
 
 RATE_LIMIT_HINT = (
     "Cloudflare limitó los túneles rápidos por IP (HTTP 429).\n"
@@ -115,7 +115,13 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_devices(args: argparse.Namespace) -> int:
     rows = adb.connected()
     if not rows:
-        print("Sin dispositivos. Emparejá con `python pc.py pair ...`.")
+        if backend.mode() == "accessibility":
+            print(
+                "La app de accesibilidad no responde. Abrí «Phone Control», "
+                "activá el servicio y revisá access_token en la config."
+            )
+        else:
+            print("Sin dispositivos. Emparejá con `python pc.py pair ...`.")
         return 1
     for row in rows:
         mark = "*" if row["state"] == "device" else " "
@@ -218,6 +224,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     port = httpd.server_address[1]
     local_url = f"http://127.0.0.1:{port}/"
     print(f"Panel listo: {local_url}")
+    print(f"Backend: {backend.mode()}")
     if args.host in ("0.0.0.0", "::"):
         print(f"En la red local: http://{server.lan_ip()}:{port}/")
     if token:
@@ -412,23 +419,6 @@ def cmd_bot(args: argparse.Namespace) -> int:
     return 0
 
 
-def load_config(path: Path | None = None) -> dict[str, str]:
-    """Lee claves `clave=valor` de ~/.config/phone-control/config.env."""
-    path = Path(path) if path else CONFIG_PATH
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return values
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip().lower()] = value.strip().strip("'\"")
-    return values
-
-
 def _pump(label: str, proc: subprocess.Popen) -> None:
     assert proc.stdout is not None
     for line in proc.stdout:
@@ -551,6 +541,15 @@ def cmd_up(args: argparse.Namespace) -> int:
         return 1
 
     print(f"[panel] Token del panel: {panel_token}", flush=True)
+    print(f"[panel] Backend: {backend.mode()}", flush=True)
+    if backend.mode() == "accessibility" and not (
+        config.get("access_token") or os.environ.get("PHONECTL_ACCESS_TOKEN")
+    ):
+        print(
+            "[panel] Falta access_token: abrí la app Phone Control, tocá "
+            "«Copiar token» y guardalo en " + str(CONFIG_PATH),
+            flush=True,
+        )
     print("[up] Ctrl+C para cerrar todo.", flush=True)
     previous = _stop_handlers()
     try:
@@ -574,7 +573,10 @@ def cmd_up(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pc",
-        description="Controlá tu propio Android desde Termux mediante ADB.",
+        description=(
+            "Controlá tu propio Android desde Termux con ADB o con la app de "
+            "accesibilidad (sin ADB)."
+        ),
     )
     parser.add_argument("--serial", help="serial de adb (si hay varios dispositivos)")
     parser.add_argument(
@@ -671,7 +673,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ms", type=int, default=300)
     p.set_defaults(func=cmd_swipe)
 
-    p = sub.add_parser("text", help="escribir texto (solo ASCII)")
+    p = sub.add_parser("text", help="escribir texto (ASCII en modo ADB)")
     p.add_argument("text")
     p.set_defaults(func=cmd_text)
 

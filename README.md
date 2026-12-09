@@ -1,11 +1,19 @@
 # phone-control
 
-Panel web y CLI para **controlar tu propio celular Android** desde Termux, usando
-ADB por depuración inalámbrica. Sin dependencias de Python: solo la biblioteca
-estándar y `android-tools`.
+Panel web y CLI para **controlar tu propio celular Android** desde Termux. Tiene
+dos backends intercambiables:
+
+- **App de accesibilidad (recomendado, sin ADB ni root):** una APK propia que
+  corre dentro del teléfono y expone la pantalla, toques, gestos, texto y teclas
+  en `127.0.0.1`.
+- **ADB por depuración inalámbrica:** el modo clásico, útil si ya lo tenés
+  emparejado o si preferís no instalar la APK.
+
+Sin dependencias de Python: solo la biblioteca estándar (y `android-tools` si
+usás el backend ADB).
 
 Incluye tres formas de acceso: panel local, **enlace HTTPS temporal** con
-Cloudflare Tunnel y **bot de Telegram** (comandos, botones y fotos).
+Cloudflare Tunnel o ngrok, y **bot de Telegram** (comandos, botones y fotos).
 
 Pensado para un dispositivo que es tuyo (o que administrás con permiso explícito).
 No es una herramienta de acceso encubierto.
@@ -25,29 +33,94 @@ No es una herramienta de acceso encubierto.
 
 ## Cómo funciona
 
+Con la app de accesibilidad (sin ADB):
+
+```
+Navegador / CLI  →  servidor Python (Termux)  →  app Phone Control (127.0.0.1)  →  Android
+```
+
+Con ADB (alternativa):
+
 ```
 Navegador / CLI  →  servidor Python (Termux)  →  adb  →  depuración inalámbrica  →  Android
 ```
 
-El teléfono se conecta a **sí mismo** por loopback (`127.0.0.1`) usando el modo
-de depuración inalámbrica de Android 11+. ADB no requiere root.
+En el modo sin ADB, la app usa el **servicio de accesibilidad** de Android para
+leer la pantalla y hacer gestos. La API de la app escucha solo en `127.0.0.1` y
+exige un token propio. En el modo ADB, el teléfono se conecta a sí mismo por
+loopback usando depuración inalámbrica. Ninguno de los dos requiere root.
 
 ## Requisitos
 
 - Android 11 o superior (probado con Android 16 / Motorola Edge 60 Fusion).
 - Termux.
 - Python 3.10+ (el de Termux sirve).
-- `android-tools` (incluye `adb`).
+- Modo accesibilidad: `aapt`, `d8`, `apksigner`, `openjdk-17` para compilar la
+  APK, y `termux-api` para vincular el token.
+- Modo ADB: `android-tools` (incluye `adb`).
 - Estar en la misma red que el navegador que uses, si vas a controlar desde otro equipo.
 
 ## Instalación rápida
 
 ```bash
 pkg install -y git python
-bash scripts/setup-termux.sh      # instala android-tools
+bash scripts/setup-termux.sh      # instala android-tools (solo si usás ADB)
 ```
 
-## 1. Habilitar depuración inalámbrica
+## 0. Control sin ADB (recomendado)
+
+Esta es la vía que no necesita depuración inalámbrica ni emparejamiento.
+
+### Compilar e instalar la app
+
+```bash
+pkg install -y aapt d8 apksigner openjdk-17 termux-api
+bash scripts/build-apk.sh         # descarga android.jar y firma la APK
+bash scripts/install-apk.sh       # abre el instalador de Android
+```
+
+La primera compilación descarga `android.jar` (unos 63 MB) y lo deja en
+`~/.cache/phone-control/android-sdk`. La APK queda en `build/phone-control.apk`.
+Si Android pide permitir la instalación desde Termux, aceptalo.
+
+### Activar el servicio
+
+1. Abrí la app **Phone Control** en el teléfono.
+2. Tocá **1. Activar el servicio de accesibilidad**.
+3. En la lista buscá **Phone Control** y activalo. Android muestra un aviso:
+   el servicio puede ver la pantalla y hacer gestos. Es esperado.
+4. Volvé a la app: debe decir **Servicio: ACTIVO**.
+
+### Vincular el token
+
+En la app tocá **Copiar token**, volvé a Termux y ejecutá:
+
+```bash
+bash scripts/link-app.sh
+```
+
+El script lee el token del portapapeles (no se muestra), lo guarda en
+`~/.config/phone-control/config.env` con permisos `600`, activa
+`backend=accessibility` y prueba la conexión. Si preferís hacerlo a mano,
+copiá el token y agregá estas líneas:
+
+```bash
+backend=accessibility
+access_port=8766
+access_token=el-token-de-32-caracteres
+```
+
+### Usar el panel y el bot
+
+```bash
+python pc.py serve               # panel local
+python pc.py up                  # panel + túnel + bot
+```
+
+Con `backend=accessibility` no hace falta `adb connect`, ni `pair`, ni mantener
+la depuración inalámbrica encendida.
+
+## 1. Alternativa: habilitar depuración inalámbrica (ADB)
 
 En el teléfono:
 
@@ -55,7 +128,7 @@ En el teléfono:
 2. Ajustes → Sistema → Opciones de desarrollador → activar **Depuración inalámbrica**.
 3. Entrar en **Emparejar dispositivo con código**. Aparecen `IP:PUERTO` y un código de 6 dígitos.
 
-## 2. Emparejar y conectar
+## 2. Emparejar y conectar (solo ADB)
 
 ```bash
 bash scripts/pair.sh
@@ -275,22 +348,29 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 
 - El servidor escucha en `127.0.0.1` por defecto; el túnel también.
 - Fuera de loopback **exige token**; el túnel siempre usa token.
+- En modo accesibilidad hay **dos tokens**: el del panel (navegador/Telegram) y
+  el de la app (`access_token`), que solo viaja por loopback.
 - El token del panel se guarda en `localStorage` del navegador.
 - El bot de Telegram debe correr con `--allow` para que solo tu chat lo use.
 - No hay endpoint de shell arbitrario: solo las acciones enumeradas.
-- Los nombres de paquete se validan antes de pasarlos a ADB.
-- El enlace de Cloudflare es público: quien tenga URL + token controla el
-  teléfono. Tratalo como una contraseña y cerralo con `Ctrl+C`.
+- Los nombres de paquete se validan antes de abrir una app.
+- El enlace público es público: quien tenga URL + token controla el teléfono.
+  Tratalo como una contraseña y cerralo con `Ctrl+C`.
 - El token de BotFather y el token del panel son credenciales: no van al repo.
+- La APK se firma con una clave local (`~/.config/phone-control/*.keystore`),
+  fuera del repo. No la publiques.
 - Usalo solo en dispositivos propios o con consentimiento explícito.
 
 ## Limitaciones
 
-- **Texto solo ASCII**: `input text` de Android no maneja acentos, `ñ` ni emojis.
-  Para eso usá el teclado del propio celular.
+- **Modo accesibilidad:** la app usa el servicio de accesibilidad de Android, así
+  que algunas pantallas protegidas (banca, DRM, ajustes de seguridad) no se
+  pueden capturar ni controlar.
+- **Modo ADB:** el texto es solo ASCII porque `input text` no maneja acentos,
+  `ñ` ni emojis. En modo accesibilidad sí se puede escribir Unicode.
 - La captura se refresca ~1 vez por segundo; no es streaming de video.
 - Con la pantalla apagada el panel muestra negro: usá **Despertar** o **Encender**.
-- El puerto de conexión cambia al reiniciar la depuración inalámbrica.
+- En modo ADB el puerto de conexión cambia al reiniciar la depuración inalámbrica.
 - Algunos fabricantes bloquean ADB por loopback; en ese caso usá la IP de la
   red local en lugar de `127.0.0.1` al hacer `adb connect`.
 - La URL de `trycloudflare.com` es temporal y cambia en cada arranque.
@@ -298,15 +378,19 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
   que envía la captura como imagen (o como documento si supera el límite).
 - El bot necesita que la sesión de Termux siga viva; Android puede matarla si
   no usás `termux-wake-lock`.
+- Android puede desactivar el servicio de accesibilidad tras actualizaciones;
+  volvé a activarlo desde la app si el panel deja de responder.
 
 ## Solución de problemas
 
 | Síntoma | Qué revisar |
 | --- | --- |
-| `no hay ningún dispositivo conectado` | Repetir pareo; `adb devices`; reactivar depuración inalámbrica. |
+| `no hay ningún dispositivo conectado` | Modo ADB: repetir pareo; `adb devices`; reactivar depuración inalámbrica. Modo accesibilidad: revisar que el servicio esté ACTIVO. |
 | `unauthorized` | Aceptar el diálogo de depuración en el teléfono. |
 | `adb: command not found` | `pkg install android-tools`. |
-| Panel en negro | Pulsar **Despertar**; verificar que la pantalla esté encendida. |
+| `la app de accesibilidad no responde` | Abrir Phone Control, activar el servicio y ejecutar `bash scripts/link-app.sh`. |
+| `token inválido` en modo accesibilidad | En la app tocá «Copiar token» y repetí `link-app.sh` (el token cambia si se borran los datos de la app). |
+| Panel en negro | Pulsar **Despertar**; verificar que la pantalla esté encendida. En modo accesibilidad, revisar que el servicio siga activo. |
 | Funciona en el teléfono pero no desde la PC | Usar `--host 0.0.0.0`, misma red Wi-Fi, firewall, y el token. |
 | `Connection refused` en `adb connect` | Puerto viejo: volver a mirar la IP:PUERTO actual o usar `scripts/connect.sh`. |
 | `quick tunnel provisioning failed with status 429` | Cloudflare limita los túneles rápidos por IP. Esperá unos minutos, o usá `--provider ngrok`. |
@@ -319,14 +403,24 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 ```
 phone-control/
 ├── pc.py                     # atajo: python pc.py ...
+├── android/                  # app de accesibilidad (Java + recursos)
+│   ├── AndroidManifest.xml
+│   ├── java/com/valdoplox/phonecontrol/
+│   └── res/
 ├── phonecontrol/
 │   ├── adb.py                # cliente ADB y parseo de estado
+│   ├── localapi.py           # cliente de la app de accesibilidad
+│   ├── backend.py            # elige adb o accessibility
+│   ├── settings.py           # lectura de la config
 │   ├── cli.py                # comandos de terminal (serve, tunnel, bot, ...)
 │   ├── server.py             # API HTTP y archivos estáticos
 │   ├── telegram.py           # bot de Telegram (long polling)
 │   └── web/                  # panel (HTML/CSS/JS, sin build)
 ├── scripts/
 │   ├── setup-termux.sh
+│   ├── build-apk.sh
+│   ├── install-apk.sh
+│   ├── link-app.sh
 │   ├── pair.sh
 │   ├── connect.sh
 │   ├── install-cloudflared.sh
@@ -335,6 +429,7 @@ phone-control/
 │   └── config.example.env
 ├── tests/
 │   ├── test_api.py           # API con un adb falso
+│   ├── test_local.py         # backend de accesibilidad
 │   └── test_extras.py        # túnel, Telegram y push
 ├── pyproject.toml
 └── README.md

@@ -4,6 +4,9 @@ Panel web y CLI para **controlar tu propio celular Android** desde Termux, usand
 ADB por depuración inalámbrica. Sin dependencias de Python: solo la biblioteca
 estándar y `android-tools`.
 
+Incluye tres formas de acceso: panel local, **enlace HTTPS temporal** con
+Cloudflare Tunnel y **bot de Telegram** (comandos, botones y fotos).
+
 Pensado para un dispositivo que es tuyo (o que administrás con permiso explícito).
 No es una herramienta de acceso encubierto.
 
@@ -16,6 +19,9 @@ No es una herramienta de acceso encubierto.
 - Ver estado del dispositivo y **batería**.
 - Hacer todo lo anterior por CLI, sin abrir el navegador.
 - Exponer el panel en tu red local (con token) para manejarlo desde una PC.
+- **Compartir un enlace HTTPS temporal** (Cloudflare Tunnel) protegido con token.
+- **Controlarlo por Telegram**: comandos, botones y capturas; si le mandás una
+  foto, la guarda en `Download` del teléfono.
 
 ## Cómo funciona
 
@@ -88,6 +94,83 @@ PHONECTL_TOKEN=mi-token python pc.py serve      # token por variable de entorno
 Si exponés el panel fuera de `127.0.0.1` **sin** token, el programa genera uno
 y lo imprime. El panel web tiene un botón **Token** para guardarlo.
 
+## 4. Enlace público con Cloudflare Tunnel
+
+Para abrir el panel desde cualquier lugar sin tocar el router:
+
+```bash
+bash scripts/install-cloudflared.sh   # instala cloudflared
+python pc.py tunnel
+```
+
+Salida típica:
+
+```
+Panel local: http://127.0.0.1:8765/
+================================================================
+Enlace público: https://algo-random.trycloudflare.com/?token=XXXX
+Token: XXXX
+================================================================
+```
+
+- El enlace es **temporal**: cambia cada vez que reiniciás el túnel.
+- El token se genera solo y es obligatorio.
+- Cualquiera con el enlace **y** el token puede controlar el teléfono: no lo
+  publiques en grupos ni redes sociales.
+- `Ctrl+C` cierra el túnel y el servidor.
+
+El túnel rápido de Cloudflare no necesita cuenta. Para una URL estable hace
+falta un túnel con nombre (cuenta de Cloudflare) o Tailscale.
+
+## 5. Bot de Telegram
+
+1. En Telegram, hablá con **@BotFather** → `/newbot` → copiá el token.
+2. Arrancá el bot:
+
+```bash
+python pc.py bot --token 123456789:AAEjemplo
+```
+
+3. Escribile `/id` al bot para ver tu **chat id**.
+4. Reinicialo restringido a ese chat:
+
+```bash
+python pc.py bot --token 123456789:AAEjemplo --allow 123456789
+```
+
+Comandos:
+
+| Comando | Acción |
+| --- | --- |
+| `/foto` | captura de pantalla |
+| `/estado` | modelo, Android, resolución y batería |
+| `/tocar X Y` | tocar un punto |
+| `/deslizar X1 Y1 X2 Y2 [ms]` | deslizar |
+| `/texto TEXTO` | escribir (ASCII) |
+| `/tecla back` | atrás, inicio, recientes, volumen, encendido… |
+| `/apps [filtro]` | lista de apps con botones para abrir |
+| `/abrir com.paquete` | lanzar una app |
+| `/id` | mostrar el chat id |
+| `/ayuda` | ayuda y teclado de botones |
+
+También podés **mandarle una foto**: el bot la descarga y la copia a
+`/sdcard/Download/`, e intenta indexarla en la galería.
+
+Seguridad del bot:
+
+- Sin `--allow`, **cualquier** chat que encuentre el bot puede controlar el
+  teléfono. Usá siempre la lista blanca.
+- El token de BotFather es una credencial: no lo subas al repo ni lo pegues en
+  capturas. Si se filtra, revocalo con `/revoke` en BotFather.
+- El token se puede pasar por variable: `PHONECTL_TELEGRAM_TOKEN`.
+
+Para dejarlo corriendo en Termux:
+
+```bash
+termux-wake-lock
+nohup python pc.py bot --token ... --allow ... > bot.log 2>&1 &
+```
+
 ## Uso por CLI
 
 ```bash
@@ -136,12 +219,15 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 
 ## Seguridad
 
-- El servidor escucha en `127.0.0.1` por defecto.
-- Fuera de loopback **exige token**; igual no lo publiques en internet ni abras
-  el puerto en el router.
-- El token se guarda en `localStorage` del navegador.
+- El servidor escucha en `127.0.0.1` por defecto; el túnel también.
+- Fuera de loopback **exige token**; el túnel siempre usa token.
+- El token del panel se guarda en `localStorage` del navegador.
+- El bot de Telegram debe correr con `--allow` para que solo tu chat lo use.
 - No hay endpoint de shell arbitrario: solo las acciones enumeradas.
 - Los nombres de paquete se validan antes de pasarlos a ADB.
+- El enlace de Cloudflare es público: quien tenga URL + token controla el
+  teléfono. Tratalo como una contraseña y cerralo con `Ctrl+C`.
+- El token de BotFather y el token del panel son credenciales: no van al repo.
 - Usalo solo en dispositivos propios o con consentimiento explícito.
 
 ## Limitaciones
@@ -153,6 +239,11 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 - El puerto de conexión cambia al reiniciar la depuración inalámbrica.
 - Algunos fabricantes bloquean ADB por loopback; en ese caso usá la IP de la
   red local en lugar de `127.0.0.1` al hacer `adb connect`.
+- La URL de `trycloudflare.com` es temporal y cambia en cada arranque.
+- Telegram recomprime las fotos que manda; para calidad exacta usá `/foto`,
+  que envía la captura como imagen (o como documento si supera el límite).
+- El bot necesita que la sesión de Termux siga viva; Android puede matarla si
+  no usás `termux-wake-lock`.
 
 ## Solución de problemas
 
@@ -164,6 +255,8 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 | Panel en negro | Pulsar **Despertar**; verificar que la pantalla esté encendida. |
 | Funciona en el teléfono pero no desde la PC | Usar `--host 0.0.0.0`, misma red Wi-Fi, firewall, y el token. |
 | `Connection refused` en `adb connect` | Puerto viejo: volver a mirar la IP:PUERTO actual o usar `scripts/connect.sh`. |
+| `quick tunnel provisioning failed with status 429` | Cloudflare limita los túneles rápidos por IP. Esperá unos minutos, o usá un túnel con nombre o Tailscale. |
+| El enlace público no abre al instante | El túnel puede tardar unos segundos en propagarse y algunos routers no permiten salir y volver por el mismo hostname (hairpin). Probá desde otra red. |
 
 ## Estructura
 
@@ -172,14 +265,19 @@ phone-control/
 ├── pc.py                     # atajo: python pc.py ...
 ├── phonecontrol/
 │   ├── adb.py                # cliente ADB y parseo de estado
-│   ├── cli.py                # comandos de terminal
+│   ├── cli.py                # comandos de terminal (serve, tunnel, bot, ...)
 │   ├── server.py             # API HTTP y archivos estáticos
+│   ├── telegram.py           # bot de Telegram (long polling)
 │   └── web/                  # panel (HTML/CSS/JS, sin build)
 ├── scripts/
 │   ├── setup-termux.sh
 │   ├── pair.sh
-│   └── connect.sh
-├── tests/test_api.py         # tests con un adb falso
+│   ├── connect.sh
+│   ├── install-cloudflared.sh
+│   └── tunnel.sh
+├── tests/
+│   ├── test_api.py           # API con un adb falso
+│   └── test_extras.py        # túnel, Telegram y push
 ├── pyproject.toml
 └── README.md
 ```

@@ -37,6 +37,7 @@ KEYCODES: dict[str, int] = {
 }
 
 _SIZE_RE = re.compile(r"(Physical|Override) size:\s*(\d+)x(\d+)")
+_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 _LEVEL_RE = re.compile(r"level:\s*(\d+)")
 _STATUS_RE = re.compile(r"status:\s*(\d+)")
 _POWERED_RE = re.compile(r"(AC|USB|Wireless|Dock) powered:\s*true")
@@ -264,6 +265,8 @@ def key(name: str, serial: str | None = None) -> str:
 
 
 def launch(package: str, serial: str | None = None) -> str:
+    if not _PACKAGE_RE.match(str(package)):
+        raise AdbError(f"nombre de paquete inválido: {package}", 400)
     serial = resolve_serial(serial)
     return _text(
         "shell",
@@ -273,5 +276,26 @@ def launch(package: str, serial: str | None = None) -> str:
         "-c",
         "android.intent.category.LAUNCHER",
         "1",
+        serial=serial,
+    ).strip()
+
+
+def push(local_path: str, remote_path: str, serial: str | None = None) -> str:
+    """Copia un archivo local al dispositivo (por ejemplo a /sdcard/Download)."""
+    serial = resolve_serial(serial)
+    return _text("push", local_path, remote_path, serial=serial, timeout=120).strip()
+
+
+def scan_file(remote_path: str, serial: str | None = None) -> str:
+    """Pide al dispositivo que indexe un archivo nuevo en la galería."""
+    serial = resolve_serial(serial)
+    return _text(
+        "shell",
+        "am",
+        "broadcast",
+        "-a",
+        "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+        "-d",
+        f"file://{remote_path}",
         serial=serial,
     ).strip()

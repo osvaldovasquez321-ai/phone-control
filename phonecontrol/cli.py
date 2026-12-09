@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import argparse
 import os
-import shlex
+import re
+import secrets
+import shutil
+import signal
+import subprocess
 import sys
+import threading
+from collections import deque
 from pathlib import Path
 
 from . import __version__, adb, server
+
+TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com(?![a-z0-9.-])")
+
+RATE_LIMIT_HINT = (
+    "Cloudflare limitó los túneles rápidos por IP (HTTP 429).\n"
+    "Esperá unos minutos y reintentá, o usá un túnel con nombre\n"
+    "(cuenta de Cloudflare) o Tailscale."
+)
+
+
+def tunnel_error_hint(lines: list[str]) -> str | None:
+    """Explica el error más común de los túneles rápidos, si aparece."""
+    if any("429" in line for line in lines):
+        return RATE_LIMIT_HINT
+    return None
 
 
 def _status_line(data: dict) -> str:
@@ -147,6 +168,154 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tunnel(args: argparse.Namespace) -> int:
+    binary = shutil.which("cloudflared")
+    if not binary:
+        print(
+            "Falta cloudflared. Ejecutá: bash scripts/install-cloudflared.sh",
+            file=sys.stderr,
+        )
+        return 1
+
+    token = (
+        args.token
+        or os.environ.get("PHONECTL_TOKEN")
+        or secrets.token_urlsafe(18)
+    )
+    try:
+        httpd = server.make_server("127.0.0.1", args.port, token)
+    except OSError as exc:
+        print(f"No pude abrir 127.0.0.1:{args.port}: {exc}", file=sys.stderr)
+        return 1
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f"Panel local: http://127.0.0.1:{port}/", flush=True)
+
+    command = [
+        binary,
+        "tunnel",
+        "--url",
+        f"http://127.0.0.1:{port}",
+        "--no-autoupdate",
+        "--protocol",
+        "http2",
+    ]
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    found: dict[str, str] = {}
+    ready = threading.Event()
+    tail: deque[str] = deque(maxlen=10)
+
+    def pump() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip()
+            tail.append(line)
+            match = TUNNEL_RE.search(line)
+            if match:
+                found.setdefault("url", match.group(0))
+                ready.set()
+            elif line and (
+                "ERR" in line
+                or "Registered tunnel connection" in line
+                or "Quick Tunnel" in line
+            ):
+                print(f"  [cloudflared] {line}", file=sys.stderr, flush=True)
+        ready.set()
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    def stop(signum, frame) -> None:
+        raise KeyboardInterrupt
+
+    previous = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, stop)
+        except (ValueError, OSError):
+            pass
+
+    try:
+        print("Esperando la URL de Cloudflare…", flush=True)
+        ready.wait(timeout=60)
+        if "url" not in found:
+            print(
+                "No obtuve la URL del túnel tras 60 s.",
+                file=sys.stderr,
+            )
+            if tail:
+                print("Últimas líneas de cloudflared:", file=sys.stderr)
+                for line in tail:
+                    print(f"  {line}", file=sys.stderr)
+            hint = tunnel_error_hint(list(tail))
+            if hint:
+                print(hint, file=sys.stderr)
+            print(
+                f"Probá a mano: cloudflared tunnel --url http://127.0.0.1:{port}",
+                file=sys.stderr,
+            )
+            return 1
+
+        url = found["url"]
+        print("=" * 64, flush=True)
+        print(f"Enlace público: {url}/?token={token}", flush=True)
+        print(f"Token: {token}", flush=True)
+        print("Quien tenga ese enlace Y el token puede controlar el teléfono.")
+        print("Ctrl+C para cerrar el túnel.")
+        print("=" * 64, flush=True)
+        proc.wait()
+    except KeyboardInterrupt:
+        print("\nCerrando túnel…", flush=True)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        httpd.shutdown()
+        httpd.server_close()
+        for sig, handler in previous.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+    return 0
+
+
+def cmd_bot(args: argparse.Namespace) -> int:
+    from .telegram import TelegramBot, TelegramError
+
+    token = args.token or os.environ.get("PHONECTL_TELEGRAM_TOKEN")
+    if not token:
+        print(
+            "Falta el token del bot.\n"
+            "  1. En Telegram, hablá con @BotFather y usá /newbot.\n"
+            "  2. Copiá el token y ejecutá:\n"
+            "     python pc.py bot --token 123456:ABC --allow TU_CHAT_ID\n"
+            "  3. Tu chat id aparece con /id dentro del bot.",
+            file=sys.stderr,
+        )
+        return 1
+    bot = TelegramBot(token, allowed=args.allow, serial=args.serial)
+    try:
+        bot.run()
+    except KeyboardInterrupt:
+        print("\nBot detenido.")
+    except TelegramError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pc",
@@ -163,6 +332,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--token", help="token de acceso (o variable PHONECTL_TOKEN)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser(
+        "tunnel", help="exponer el panel por un enlace de Cloudflare"
+    )
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--token", help="token de acceso (se genera si falta)")
+    p.set_defaults(func=cmd_tunnel)
+
+    p = sub.add_parser("bot", help="bot de Telegram para controlar el teléfono")
+    p.add_argument("--token", help="token de @BotFather")
+    p.add_argument(
+        "--allow",
+        action="append",
+        type=int,
+        default=[],
+        metavar="CHAT_ID",
+        help="chat id autorizado (repetible)",
+    )
+    p.set_defaults(func=cmd_bot)
 
     sub.add_parser("status", help="estado del dispositivo").set_defaults(
         func=cmd_status

@@ -1,0 +1,132 @@
+"""Tests de las funciones nuevas: túnel, Telegram y push de archivos."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from phonecontrol import adb, cli
+from phonecontrol.telegram import _encode, human_size, parse_command
+
+FAKE_ADB = r"""#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nfake-1\tdevice\n\n' ;;
+  *" push "*) printf '1 file pushed.\n' ;;
+  *"shell am broadcast"*) printf 'Broadcasting: Intent\n' ;;
+  *) printf 'ok\n' ;;
+esac
+exit 0
+"""
+
+
+class ParseCommandTest(unittest.TestCase):
+    def test_plain_text(self):
+        self.assertEqual(parse_command("hola mundo"), (None, "hola mundo"))
+
+    def test_simple_command(self):
+        self.assertEqual(parse_command("/foto"), ("foto", ""))
+
+    def test_command_with_argument(self):
+        self.assertEqual(parse_command("/texto hola mundo"), ("texto", "hola mundo"))
+
+    def test_command_with_bot_suffix(self):
+        self.assertEqual(parse_command("/estado@mi_bot"), ("estado", ""))
+
+    def test_unknown_prefix(self):
+        self.assertEqual(parse_command(" /tocar 1 2 "), ("tocar", "1 2"))
+
+
+class EncodeTest(unittest.TestCase):
+    def test_urlencoded_without_files(self):
+        body, headers = _encode({"chat_id": 1, "text": "hola"})
+        self.assertEqual(
+            headers["Content-Type"], "application/x-www-form-urlencoded"
+        )
+        self.assertIn(b"chat_id=1", body)
+        self.assertIn(b"text=hola", body)
+
+    def test_multipart_with_files(self):
+        body, headers = _encode(
+            {"chat_id": 5, "caption": "x"},
+            {"photo": ("p.png", b"\x89PNGdata", "image/png")},
+        )
+        self.assertTrue(headers["Content-Type"].startswith("multipart/form-data"))
+        boundary = headers["Content-Type"].split("boundary=")[1].encode()
+        self.assertIn(b"--" + boundary, body)
+        self.assertIn(b'name="chat_id"', body)
+        self.assertIn(b'filename="p.png"', body)
+        self.assertIn(b"\x89PNGdata", body)
+        self.assertTrue(body.rstrip().endswith(b"--" + boundary + b"--"))
+
+    def test_skips_none_values(self):
+        body, _ = _encode({"a": 1, "b": None})
+        self.assertNotIn(b"b=", body)
+
+
+class HumanSizeTest(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(human_size(900), "900 B")
+        self.assertEqual(human_size(2048), "2 KB")
+        self.assertEqual(human_size(3 * 1024 * 1024), "3.0 MB")
+
+
+class TunnelUrlTest(unittest.TestCase):
+    def test_matches_quick_tunnel(self):
+        line = '{"url":"https://brave-lion-tap.trycloudflare.com"}'
+        match = cli.TUNNEL_RE.search(line)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(0), "https://brave-lion-tap.trycloudflare.com")
+
+    def test_ignores_other_urls(self):
+        self.assertIsNone(cli.TUNNEL_RE.search("https://github.com/x"))
+        self.assertIsNone(
+            cli.TUNNEL_RE.search("https://api.trycloudflare.com.evil.test")
+        )
+
+    def test_rate_limit_hint(self):
+        lines = ["ERR quick tunnel provisioning failed with status 429"]
+        self.assertIn("429", cli.tunnel_error_hint(lines))
+        self.assertIsNone(cli.tunnel_error_hint(["INF ok"]))
+
+
+class AdbPushTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        fake = Path(self.tmp.name) / "adb"
+        fake.write_text(FAKE_ADB)
+        fake.chmod(0o755)
+        self.previous = os.environ.get("PHONECTL_ADB")
+        os.environ["PHONECTL_ADB"] = str(fake)
+
+    def tearDown(self):
+        if self.previous is None:
+            os.environ.pop("PHONECTL_ADB", None)
+        else:
+            os.environ["PHONECTL_ADB"] = self.previous
+        self.tmp.cleanup()
+
+    def test_push(self):
+        self.assertIn("pushed", adb.push("/tmp/a.jpg", "/sdcard/Download/a.jpg"))
+
+    def test_scan_file(self):
+        self.assertIn("Broadcasting", adb.scan_file("/sdcard/Download/a.jpg"))
+
+    def test_launch_rejects_injection(self):
+        with self.assertRaises(adb.AdbError):
+            adb.launch("com.ok; reboot")
+
+
+class CliParserTest(unittest.TestCase):
+    def test_tunnel_defaults(self):
+        args = cli.build_parser().parse_args(["tunnel"])
+        self.assertEqual(args.port, 8765)
+        self.assertIs(args.func, cli.cmd_tunnel)
+
+    def test_bot_allow_multiple(self):
+        args = cli.build_parser().parse_args(["bot", "--allow", "1", "--allow", "2"])
+        self.assertEqual(args.allow, [1, 2])
+        self.assertIs(args.func, cli.cmd_bot)
+
+
+if __name__ == "__main__":
+    unittest.main()

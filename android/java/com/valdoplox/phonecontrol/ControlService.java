@@ -58,6 +58,7 @@ public class ControlService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        Notify.cancel(this);
         mainHandler = new Handler(Looper.getMainLooper());
         if (apiServer == null) {
             apiServer = new ApiServer(this);

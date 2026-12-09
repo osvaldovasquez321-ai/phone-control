@@ -1,22 +1,29 @@
 #!/data/data/com.termux/files/usr/bin/env bash
-# Vincula la app Phone Control con Termux leyendo el token del portapapeles.
-# Uso: 1) en la app tocá «Copiar token»  2) volvé a Termux  3) bash scripts/link-app.sh
+# Vincula la app Phone Control con Termux.
+# Uso normal: en la app tocá «Enviar token a Termux» (o «Copiar token») y
+# ejecutá este script. También admite: bash scripts/link-app.sh --paste
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CONFIG="${PHONECTL_CONFIG:-$HOME/.config/phone-control/config.env}"
 PORT="${PHONECTL_ACCESS_PORT:-8766}"
 
-if ! command -v termux-clipboard-get >/dev/null 2>&1; then
-  echo "Falta termux-clipboard-get. Instalá el paquete termux-api." >&2
-  exit 1
-fi
-
 mkdir -p "$(dirname "$CONFIG")"
 touch "$CONFIG"
 chmod 600 "$CONFIG"
 
+TOKEN_FILE=""
+for candidate in \
+  "$HOME/storage/downloads/phone-control-token.txt" \
+  "/sdcard/Download/phone-control-token.txt"; do
+  if [ -f "$candidate" ]; then
+    TOKEN_FILE="$candidate"
+    break
+  fi
+done
+
 TOKEN=""
+FROM_FILE=0
 if [ "${1:-}" = "--paste" ] || [ "${1:-}" = "-p" ]; then
   printf "Pegá el token y presioná Enter (no se muestra): " >&2
   if ! IFS= read -rs TOKEN; then
@@ -25,14 +32,23 @@ if [ "${1:-}" = "--paste" ] || [ "${1:-}" = "-p" ]; then
     exit 1
   fi
   echo >&2
-else
+elif [ -n "$TOKEN_FILE" ]; then
+  TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE" || true)"
+  FROM_FILE=1
+elif command -v termux-clipboard-get >/dev/null 2>&1; then
   TOKEN="$(timeout 10 termux-clipboard-get 2>/dev/null | tr -d '[:space:]' || true)"
 fi
+
 TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
 if ! printf '%s' "$TOKEN" | grep -Eq '^[0-9a-fA-F]{32}$'; then
-  echo "El token no es válido (deben ser 32 caracteres hex)." >&2
-  echo "En la app tocá «Copiar token» y ejecutá: bash scripts/link-app.sh --paste" >&2
+  echo "No encontré un token válido (32 caracteres hex)." >&2
+  echo "En la app tocá «Enviar token a Termux» y repetí el comando," >&2
+  echo "o usá: bash scripts/link-app.sh --paste" >&2
   exit 1
+fi
+
+if [ "$FROM_FILE" = 1 ] && [ -n "$TOKEN_FILE" ]; then
+  rm -f "$TOKEN_FILE" && echo "Token tomado de Download (archivo borrado)."
 fi
 
 python3 - "$CONFIG" "$PORT" "$TOKEN" <<'PY'

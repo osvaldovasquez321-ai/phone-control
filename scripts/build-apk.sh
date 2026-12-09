@@ -36,23 +36,24 @@ fi
 
 echo "==> Limpiando build"
 rm -rf "$OUT"
-mkdir -p "$OUT/classes" "$OUT/dex"
+mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
+
+echo "==> Empaquetando recursos y generando R.java"
+aapt package -f \
+  -M android/AndroidManifest.xml \
+  -S android/res \
+  -I "$JAR" \
+  -J "$OUT/gen" \
+  -F "$OUT/base.apk"
 
 echo "==> Compilando Java"
-find android/java -name '*.java' > "$OUT/sources.txt"
+find android/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac --release 8 -classpath "$JAR" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
 echo "==> Convirtiendo a DEX"
 find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
 d8 --lib "$JAR" --min-api 30 --output "$OUT/dex" @"$OUT/classes.txt"
-
-echo "==> Empaquetando recursos y manifiesto"
-aapt package -f \
-  -M android/AndroidManifest.xml \
-  -S android/res \
-  -I "$JAR" \
-  -F "$OUT/base.apk"
 
 echo "==> Agregando classes.dex"
 (

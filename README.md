@@ -91,25 +91,27 @@ Si Android pide permitir la instalación desde Termux, aceptalo.
    el servicio puede ver la pantalla y hacer gestos. Es esperado.
 4. Volvé a la app: debe decir **Servicio: ACTIVO**.
 
+Al abrir la app también aparece una **notificación** con dos atajos: **Activar
+accesibilidad** (abre el interruptor) y **Vincular con Termux** (deja el token
+listo para el script). La notificación desaparece cuando el servicio se activa.
+
 ### Vincular el token
 
-En la app tocá **Copiar token**, volvé a Termux y ejecutá:
+En la app tocá **Enviar token a Termux**, volvé a Termux y ejecutá:
 
 ```bash
 bash scripts/link-app.sh
 ```
 
-Si Android no deja leer el portapapeles desde Termux, usá el modo pegar:
+El script toma el token del archivo que dejó la app en `Download`, lo borra,
+lo guarda en `~/.config/phone-control/config.env` con permisos `600`, activa
+`backend=accessibility` y prueba la conexión. Atajos:
 
-```bash
-bash scripts/link-app.sh --paste
-# pegá el token con el dedo (long-press → Pegar) y Enter
-```
-
-El script no muestra el token, lo guarda en
-`~/.config/phone-control/config.env` con permisos `600`, activa
-`backend=accessibility` y prueba la conexión. Si preferís hacerlo a mano,
-copiá el token y agregá estas líneas:
+- Desde la **notificación** de la app podés tocar **Vincular con Termux** (deja
+  el token en `Download`) y **Activar accesibilidad** (abre el interruptor).
+- Si el archivo no aparece, probá `bash scripts/link-app.sh --paste` y pegá el
+  token con el dedo.
+- Si preferís hacerlo a mano, copiá el token y agregá estas líneas:
 
 ```bash
 backend=accessibility

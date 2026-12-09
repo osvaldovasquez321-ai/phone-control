@@ -1,11 +1,14 @@
 package com.valdoplox.phonecontrol;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
@@ -23,6 +26,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        askNotificationPermission();
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -75,7 +79,12 @@ public class MainActivity extends Activity {
         });
         box.addView(copy);
 
-        box.addView(text("3. En Termux ejecutá: python pc.py up", 15, false));
+        Button send = new Button(this);
+        send.setText("Enviar token a Termux");
+        send.setOnClickListener(v -> sendToken());
+        box.addView(send);
+
+        box.addView(text("3. En Termux ejecutá: bash scripts/link-app.sh", 15, false));
         box.addView(text("API local: 127.0.0.1:" + ApiServer.PORT, 13, false));
 
         ScrollView scroll = new ScrollView(this);
@@ -92,6 +101,34 @@ public class MainActivity extends Activity {
                 ? "Servicio: ACTIVO"
                 : "Servicio: inactivo (activá la accesibilidad)");
         statusView.setTextColor(running ? 0xFF2E7D32 : 0xFFC62828);
+        Notify.show(this, running);
+    }
+
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+    }
+
+    private void sendToken() {
+        try {
+            String name = TokenStore.writeToDownloads(this);
+            Toast.makeText(
+                    this,
+                    "Token guardado en Download/" + name
+                            + ". En Termux: bash scripts/link-app.sh",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception exc) {
+            Toast.makeText(
+                    this,
+                    "No pude guardar el token: " + exc.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private TextView text(String value, int size, boolean bold) {

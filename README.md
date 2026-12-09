@@ -30,6 +30,8 @@ No es una herramienta de acceso encubierto.
 - **Compartir un enlace HTTPS temporal** (Cloudflare Tunnel) protegido con token.
 - **Controlarlo por Telegram**: comandos, botones y capturas; si le mandás una
   foto, la guarda en `Download` del teléfono.
+- **Entrar por SSH** al teléfono (red local o Tailscale) para usar la terminal,
+  `scp` y `sftp`, solo con clave pública.
 
 ## Cómo funciona
 
@@ -307,6 +309,55 @@ python pc.py up --allow 123456789    # fuerza el chat autorizado
 Los valores también se pueden pasar por entorno:
 `PHONECTL_TOKEN`, `PHONECTL_TELEGRAM_TOKEN`, `PHONECTL_NGROK_TOKEN`.
 
+## 7. SSH (opcional)
+
+Servidor OpenSSH en el teléfono, **solo con clave pública** (sin contraseñas).
+
+### Autorizar tu PC
+
+En la PC, si todavía no tenés clave:
+
+```bash
+ssh-keygen -t ed25519        # Enter a todo
+cat ~/.ssh/id_ed25519.pub    # copiá esa línea
+```
+
+En Termux:
+
+```bash
+bash scripts/ssh-setup.sh --key 'ssh-ed25519 AAAA... tuusuario@pc'
+```
+
+### Red local
+
+```bash
+ssh -p 8022 u0_a413@192.168.0.101
+scp -P 8022 archivo u0_a413@192.168.0.101:~/
+```
+
+La IP cambia según la red; el script la imprime al terminar.
+
+### Acceso público
+
+- **ngrok:** el plan gratis exige tarjeta para túneles TCP (`ERR_NGROK_8013`).
+  Si agregás una, ejecutá `bash scripts/ssh-tunnel.sh`.
+- **Tailscale (recomendado, gratis y sin tarjeta):** instalá Tailscale en el
+  teléfono y en la PC, iniciá sesión con la misma cuenta y usá la IP `100.x`
+  que muestra la app:
+
+```bash
+ssh -p 8022 u0_a413@100.x.y.z
+```
+
+No abre puertos a internet: solo entran tus dispositivos de la red Tailscale.
+
+### Seguridad
+
+- `PasswordAuthentication no`: sin clave no se entra.
+- El servicio escucha en `0.0.0.0:8022`; en redes públicas usá Tailscale.
+- Para apagarlo: `kill "$(cat ~/.ssh/phonecontrol_sshd.pid)"`.
+- Android puede matar Termux: usá `termux-wake-lock`.
+
 ## Uso por CLI
 
 ```bash
@@ -435,6 +486,8 @@ phone-control/
 │   ├── install-cloudflared.sh
 │   ├── install-ngrok.sh
 │   ├── tunnel.sh
+│   ├── ssh-setup.sh
+│   ├── ssh-tunnel.sh
 │   └── config.example.env
 ├── tests/
 │   ├── test_api.py           # API con un adb falso

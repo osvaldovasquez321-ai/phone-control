@@ -24,6 +24,7 @@ const state = {
 async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   if (token) headers['X-Auth-Token'] = token;
+  headers['ngrok-skip-browser-warning'] = 'true';
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(path, { ...options, headers, cache: 'no-store' });
   if (res.status === 401) {
@@ -119,6 +120,7 @@ async function frameLoop() {
   }
   try {
     const headers = token ? { 'X-Auth-Token': token } : {};
+    headers['ngrok-skip-browser-warning'] = 'true';
     const res = await fetch('/api/screenshot?t=' + Date.now(), {
       headers,
       cache: 'no-store',

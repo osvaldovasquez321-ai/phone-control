@@ -122,6 +122,31 @@ Token: XXXX
 El túnel rápido de Cloudflare no necesita cuenta. Para una URL estable hace
 falta un túnel con nombre (cuenta de Cloudflare) o Tailscale.
 
+### Alternativa: ngrok
+
+`ngrok` también corre en Termux y da una URL `https://….ngrok-free.app`.
+Necesita una cuenta gratuita y su **authtoken**:
+
+```bash
+bash scripts/install-ngrok.sh
+ngrok config add-authtoken TU_TOKEN      # una sola vez
+python pc.py tunnel --provider ngrok
+# o para levantar todo junto:
+python pc.py up --provider ngrok
+```
+
+El authtoken también se puede guardar como `ngrok_token=` en la config; es una
+credencial, no lo subas al repo. El plan gratuito permite **un solo agente a la
+vez** y la URL también es temporal.
+
+En Termux no existe `/etc/resolv.conf`; `install-ngrok.sh` instala `proot` y
+`pc.py` lo usa para darle a ngrok un DNS propio (1.1.1.1 / 8.8.8.8), sin root.
+
+La primera vez que abras el enlace, el plan gratuito de ngrok puede mostrar una
+página de aviso: tocá **Visit Site**. El panel ya manda el encabezado
+`ngrok-skip-browser-warning` en sus peticiones para que la API no se vea
+afectada.
+
 ## 5. Bot de Telegram
 
 1. En Telegram, hablá con **@BotFather** → `/newbot` → copiá el token.
@@ -183,7 +208,8 @@ chmod 600 ~/.config/phone-control/config.env
 python pc.py up
 ```
 
-`pc.py up` lee `port`, `panel_token`, `telegram_token` y `telegram_allow` de
+`pc.py up` lee `port`, `panel_token`, `tunnel_provider`, `ngrok_token`,
+`telegram_token` y `telegram_allow` de
 `~/.config/phone-control/config.env`, levanta el túnel y el bot en paralelo,
 prefija los logs con `[túnel]` / `[bot]` y cierra todo con `Ctrl+C`.
 
@@ -192,11 +218,12 @@ Variantes:
 ```bash
 python pc.py up --no-tunnel          # solo bot + panel local
 python pc.py up --no-bot             # solo túnel + panel
+python pc.py up --provider ngrok     # túnel con ngrok en vez de Cloudflare
 python pc.py up --allow 123456789    # fuerza el chat autorizado
 ```
 
 Los valores también se pueden pasar por entorno:
-`PHONECTL_TOKEN`, `PHONECTL_TELEGRAM_TOKEN`.
+`PHONECTL_TOKEN`, `PHONECTL_TELEGRAM_TOKEN`, `PHONECTL_NGROK_TOKEN`.
 
 ## Uso por CLI
 
@@ -282,7 +309,9 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 | Panel en negro | Pulsar **Despertar**; verificar que la pantalla esté encendida. |
 | Funciona en el teléfono pero no desde la PC | Usar `--host 0.0.0.0`, misma red Wi-Fi, firewall, y el token. |
 | `Connection refused` en `adb connect` | Puerto viejo: volver a mirar la IP:PUERTO actual o usar `scripts/connect.sh`. |
-| `quick tunnel provisioning failed with status 429` | Cloudflare limita los túneles rápidos por IP. Esperá unos minutos, o usá un túnel con nombre o Tailscale. |
+| `quick tunnel provisioning failed with status 429` | Cloudflare limita los túneles rápidos por IP. Esperá unos minutos, o usá `--provider ngrok`. |
+| `ERR_NGROK_4018` o “authtoken” | Falta el authtoken de ngrok. Ejecutá `ngrok config add-authtoken TU_TOKEN` o guardá `ngrok_token=` en la config. |
+| `ERR_NGROK_108` | El plan gratuito de ngrok permite un solo agente. Cerrá otras instancias de ngrok. |
 | El enlace público no abre al instante | El túnel puede tardar hasta un minuto en que el hostname resuelva por DNS. Algunos routers además no permiten salir y volver por el mismo hostname (hairpin): probá desde otra red. |
 
 ## Estructura
@@ -301,6 +330,7 @@ phone-control/
 │   ├── pair.sh
 │   ├── connect.sh
 │   ├── install-cloudflared.sh
+│   ├── install-ngrok.sh
 │   ├── tunnel.sh
 │   └── config.example.env
 ├── tests/

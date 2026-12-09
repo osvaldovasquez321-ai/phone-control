@@ -18,6 +18,9 @@ from pathlib import Path
 from . import __version__, adb, server
 
 TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com(?![a-z0-9.-])")
+NGROK_RE = re.compile(
+    r"https://[a-z0-9-]+\.ngrok(?:-free)?\.(?:app|dev|io)(?![a-z0-9.-])"
+)
 CONFIG_PATH = Path.home() / ".config" / "phone-control" / "config.env"
 
 RATE_LIMIT_HINT = (
@@ -26,9 +29,68 @@ RATE_LIMIT_HINT = (
     "(cuenta de Cloudflare) o Tailscale."
 )
 
+NGROK_TOKEN_HINT = (
+    "ngrok necesita una cuenta gratuita y su authtoken.\n"
+    "  1. Creá la cuenta en https://dashboard.ngrok.com/signup\n"
+    "  2. Copiá el authtoken de\n"
+    "     https://dashboard.ngrok.com/get-started/your-authtoken\n"
+    "  3. Guardalo con: ngrok config add-authtoken TU_TOKEN\n"
+    "     o agregá ngrok_token=TU_TOKEN a la config de phone-control."
+)
 
-def tunnel_error_hint(lines: list[str]) -> str | None:
-    """Explica el error más común de los túneles rápidos, si aparece."""
+NGROK_SESSION_HINT = (
+    "ngrok rechazó la sesión (ERR_NGROK_108): el plan gratuito permite\n"
+    "un solo agente a la vez. Cerrá otras instancias de ngrok y reintentá."
+)
+
+# En Android/Termux no existe /etc/resolv.conf y ngrok intenta resolver por
+# [::1]:53. proot permite montar un resolv.conf propio sin root.
+NGROK_RESOLV_CONF = Path.home() / ".config" / "phone-control" / "resolv.conf"
+
+
+def _ngrok_command(binary: str, port: int, token: str | None) -> list[str]:
+    """Arma el comando de ngrok, usando proot para el DNS si hace falta."""
+    prefix = [binary]
+    if not Path("/etc/resolv.conf").is_file():
+        proot = shutil.which("proot")
+        if proot:
+            try:
+                NGROK_RESOLV_CONF.parent.mkdir(parents=True, exist_ok=True)
+                NGROK_RESOLV_CONF.write_text(
+                    "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+                )
+            except OSError:
+                pass
+            else:
+                prefix = [
+                    proot,
+                    "-b",
+                    f"{NGROK_RESOLV_CONF}:/etc/resolv.conf",
+                    binary,
+                ]
+    command = [
+        *prefix,
+        "http",
+        f"http://127.0.0.1:{port}",
+        "--log",
+        "stdout",
+    ]
+    if token:
+        command += ["--authtoken", token]
+    return command
+
+
+def tunnel_error_hint(
+    lines: list[str], provider: str = "cloudflare"
+) -> str | None:
+    """Explica el error más común de cada proveedor de túnel, si aparece."""
+    text = "\n".join(lines)
+    if provider == "ngrok":
+        if "ERR_NGROK_108" in text:
+            return NGROK_SESSION_HINT
+        if "ERR_NGROK_4018" in text or "authtoken" in text.lower():
+            return NGROK_TOKEN_HINT
+        return None
     if any("429" in line for line in lines):
         return RATE_LIMIT_HINT
     return None
@@ -171,13 +233,37 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_tunnel(args: argparse.Namespace) -> int:
-    binary = shutil.which("cloudflared")
-    if not binary:
-        print(
-            "Falta cloudflared. Ejecutá: bash scripts/install-cloudflared.sh",
-            file=sys.stderr,
-        )
-        return 1
+    provider = (getattr(args, "provider", None) or "cloudflare").lower()
+    ngrok_token = (
+        getattr(args, "ngrok_token", None)
+        or os.environ.get("PHONECTL_NGROK_TOKEN")
+    )
+
+    if provider == "ngrok":
+        binary = shutil.which("ngrok")
+        if not binary:
+            print(
+                "Falta ngrok. Ejecutá: bash scripts/install-ngrok.sh",
+                file=sys.stderr,
+            )
+            return 1
+        url_re = NGROK_RE
+        label = "ngrok"
+        waiting = "Esperando la URL de ngrok…"
+        manual = "ngrok http http://127.0.0.1:{port}"
+    else:
+        provider = "cloudflare"
+        binary = shutil.which("cloudflared")
+        if not binary:
+            print(
+                "Falta cloudflared. Ejecutá: bash scripts/install-cloudflared.sh",
+                file=sys.stderr,
+            )
+            return 1
+        url_re = TUNNEL_RE
+        label = "cloudflared"
+        waiting = "Esperando la URL de Cloudflare…"
+        manual = "cloudflared tunnel --url http://127.0.0.1:{port}"
 
     token = (
         args.token
@@ -192,16 +278,21 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(f"Panel local: http://127.0.0.1:{port}/", flush=True)
+    print(f"Proveedor del túnel: {label}", flush=True)
 
-    command = [
-        binary,
-        "tunnel",
-        "--url",
-        f"http://127.0.0.1:{port}",
-        "--no-autoupdate",
-        "--protocol",
-        "http2",
-    ]
+    if provider == "ngrok":
+        command = _ngrok_command(binary, port, ngrok_token)
+    else:
+        command = [
+            binary,
+            "tunnel",
+            "--url",
+            f"http://127.0.0.1:{port}",
+            "--no-autoupdate",
+            "--protocol",
+            "http2",
+        ]
+
     proc = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -218,16 +309,19 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
         for line in proc.stdout:
             line = line.rstrip()
             tail.append(line)
-            match = TUNNEL_RE.search(line)
+            match = url_re.search(line)
             if match:
                 found.setdefault("url", match.group(0))
                 ready.set()
             elif line and (
                 "ERR" in line
+                or "ERROR" in line
+                or "lvl=error" in line
                 or "Registered tunnel connection" in line
                 or "Quick Tunnel" in line
+                or "started tunnel" in line
             ):
-                print(f"  [cloudflared] {line}", file=sys.stderr, flush=True)
+                print(f"  [{label}] {line}", file=sys.stderr, flush=True)
         ready.set()
 
     threading.Thread(target=pump, daemon=True).start()
@@ -246,7 +340,7 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
             pass
 
     try:
-        print("Esperando la URL de Cloudflare…", flush=True)
+        print(waiting, flush=True)
         ready.wait(timeout=60)
         if "url" not in found:
             print(
@@ -254,14 +348,14 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             if tail:
-                print("Últimas líneas de cloudflared:", file=sys.stderr)
+                print(f"Últimas líneas de {label}:", file=sys.stderr)
                 for line in tail:
                     print(f"  {line}", file=sys.stderr)
-            hint = tunnel_error_hint(list(tail))
+            hint = tunnel_error_hint(list(tail), provider)
             if hint:
                 print(hint, file=sys.stderr)
             print(
-                f"Probá a mano: cloudflared tunnel --url http://127.0.0.1:{port}",
+                "Probá a mano: " + manual.format(port=port),
                 file=sys.stderr,
             )
             return 1
@@ -393,6 +487,23 @@ def cmd_up(args: argparse.Namespace) -> int:
             if chat
         ]
 
+    provider = (
+        getattr(args, "provider", None)
+        or config.get("tunnel_provider")
+        or "cloudflare"
+    ).lower()
+    if provider not in ("cloudflare", "ngrok"):
+        print(
+            "Config inválida: 'tunnel_provider' debe ser cloudflare o ngrok.",
+            file=sys.stderr,
+        )
+        return 1
+    ngrok_token = (
+        getattr(args, "ngrok_token", None)
+        or config.get("ngrok_token")
+        or os.environ.get("PHONECTL_NGROK_TOKEN")
+    )
+
     base = Path(__file__).resolve().parent.parent
     procs: list[tuple[str, subprocess.Popen]] = []
 
@@ -410,7 +521,18 @@ def cmd_up(args: argparse.Namespace) -> int:
         threading.Thread(target=_pump, args=(label, proc), daemon=True).start()
 
     if not args.no_tunnel:
-        spawn("túnel", ["tunnel", "--port", str(port), "--token", panel_token])
+        extra = [
+            "tunnel",
+            "--port",
+            str(port),
+            "--token",
+            panel_token,
+            "--provider",
+            provider,
+        ]
+        if provider == "ngrok" and ngrok_token:
+            extra += ["--ngrok-token", ngrok_token]
+        spawn("túnel", extra)
 
     if not args.no_bot:
         if bot_token:
@@ -467,10 +589,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser(
-        "tunnel", help="exponer el panel por un enlace de Cloudflare"
+        "tunnel", help="exponer el panel por un enlace de Cloudflare o ngrok"
     )
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--token", help="token de acceso (se genera si falta)")
+    p.add_argument(
+        "--provider",
+        choices=("cloudflare", "ngrok"),
+        default="cloudflare",
+        help="proveedor del túnel (por defecto cloudflare)",
+    )
+    p.add_argument(
+        "--ngrok-token",
+        help="authtoken de ngrok (o ngrok_token en la config)",
+    )
     p.set_defaults(func=cmd_tunnel)
 
     p = sub.add_parser("bot", help="bot de Telegram para controlar el teléfono")
@@ -501,6 +633,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-tunnel", action="store_true")
     p.add_argument("--no-bot", action="store_true")
+    p.add_argument(
+        "--provider",
+        choices=("cloudflare", "ngrok"),
+        help="proveedor del túnel (o tunnel_provider en la config)",
+    )
+    p.add_argument(
+        "--ngrok-token",
+        help="authtoken de ngrok (o ngrok_token en la config)",
+    )
     p.set_defaults(func=cmd_up)
 
     sub.add_parser("status", help="estado del dispositivo").set_defaults(

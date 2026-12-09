@@ -89,6 +89,43 @@ class TunnelUrlTest(unittest.TestCase):
         self.assertIsNone(cli.tunnel_error_hint(["INF ok"]))
 
 
+class NgrokUrlTest(unittest.TestCase):
+    def test_matches_started_tunnel_line(self):
+        line = (
+            't=2026-12-09 lvl=info msg="started tunnel" '
+            "name=command_line addr=http://127.0.0.1:8765 "
+            "url=https://ab12-cd34.ngrok-free.app"
+        )
+        match = cli.NGROK_RE.search(line)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(0), "https://ab12-cd34.ngrok-free.app")
+
+    def test_matches_legacy_domain(self):
+        match = cli.NGROK_RE.search("url=https://algo.ngrok.io")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(0), "https://algo.ngrok.io")
+
+    def test_ignores_lookalike_domains(self):
+        self.assertIsNone(
+            cli.NGROK_RE.search("https://x.ngrok-free.app.evil.test")
+        )
+        self.assertIsNone(cli.NGROK_RE.search("https://github.com/x"))
+
+    def test_missing_authtoken_hint(self):
+        hint = cli.tunnel_error_hint(
+            ["ERROR: ERR_NGROK_4018 authtoken missing"], "ngrok"
+        )
+        self.assertIn("authtoken", hint)
+        self.assertIn("dashboard.ngrok.com", hint)
+
+    def test_single_agent_hint(self):
+        hint = cli.tunnel_error_hint(["ERROR: ERR_NGROK_108"], "ngrok")
+        self.assertIn("un solo agente", hint)
+
+    def test_ngrok_has_no_cloudflare_hint(self):
+        self.assertIsNone(cli.tunnel_error_hint(["status 429"], "ngrok"))
+
+
 class AdbPushTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -120,7 +157,15 @@ class CliParserTest(unittest.TestCase):
     def test_tunnel_defaults(self):
         args = cli.build_parser().parse_args(["tunnel"])
         self.assertEqual(args.port, 8765)
+        self.assertEqual(args.provider, "cloudflare")
         self.assertIs(args.func, cli.cmd_tunnel)
+
+    def test_tunnel_ngrok_provider(self):
+        args = cli.build_parser().parse_args(
+            ["tunnel", "--provider", "ngrok", "--ngrok-token", "abc"]
+        )
+        self.assertEqual(args.provider, "ngrok")
+        self.assertEqual(args.ngrok_token, "abc")
 
     def test_bot_allow_multiple(self):
         args = cli.build_parser().parse_args(["bot", "--allow", "1", "--allow", "2"])

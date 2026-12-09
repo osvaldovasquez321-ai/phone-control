@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control Android</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="conn-dot"></span>
+      <strong>Control Android</strong>
+      <span class="muted" id="device-line">conectando…</span>
+    </div>
+    <div class="header-actions">
+      <label class="switch">
+        <input type="checkbox" id="stream-toggle" checked>
+        <span>En vivo</span>
+      </label>
+      <button class="ghost" id="btn-token" title="Configurar token">Token</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="screen-pane">
+      <div id="screen-box">
+        <img id="screen" alt="Pantalla del dispositivo" draggable="false">
+        <div id="flash"></div>
+        <div id="overlay">Esperando al dispositivo…</div>
+      </div>
+      <p class="hint">
+        Tocá para pulsar · arrastrá para deslizar · <kbd>Esc</kbd> atrás
+      </p>
+    </section>
+
+    <aside>
+      <div class="group">
+        <h2>Navegación</h2>
+        <div class="grid3">
+          <button data-key="back">◀ Atrás</button>
+          <button data-key="home">⌂ Inicio</button>
+          <button data-key="recents">▢ Recientes</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Hardware</h2>
+        <div class="grid3">
+          <button data-key="volume_up">Vol +</button>
+          <button data-key="power">Encender</button>
+          <button data-key="volume_down">Vol −</button>
+          <button data-key="wakeup">Despertar</button>
+          <button data-key="play_pause">⏯</button>
+          <button data-key="sleep">Dormir</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Texto</h2>
+        <form id="text-form" class="row">
+          <input id="text-input" type="text" placeholder="Escribir en el celular" autocomplete="off">
+          <button type="submit">Enviar</button>
+        </form>
+        <p class="mini">Solo ASCII: sin acentos, ñ ni emojis.</p>
+      </div>
+
+      <div class="group">
+        <h2>Apps</h2>
+        <div class="row">
+          <button id="btn-apps" class="ghost">Cargar apps</button>
+          <span class="muted mini" id="apps-count"></span>
+        </div>
+        <div id="apps-list" class="apps"></div>
+      </div>
+
+      <div class="group">
+        <h2>Batería</h2>
+        <div class="battery">
+          <div class="battery-bar"><span id="battery-fill"></span></div>
+          <span id="battery-text">—</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="token-dialog" class="modal" hidden>
+    <form class="modal-card" id="token-form">
+      <h2>Token de acceso</h2>
+      <p class="mini">El panel por red exige este token. Lo imprime la terminal al iniciar <code>serve</code>.</p>
+      <input id="token-input" type="password" placeholder="Token" autocomplete="off">
+      <div class="row end">
+        <button type="button" class="ghost" id="token-cancel">Cancelar</button>
+        <button type="submit">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

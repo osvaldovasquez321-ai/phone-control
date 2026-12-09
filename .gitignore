@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Artefactos locales
+pantalla.png
+*.png
+!phonecontrol/web/*.png
+capturas/
+.adbkey*
+
+# Sistema
+.DS_Store
+Thumbs.db

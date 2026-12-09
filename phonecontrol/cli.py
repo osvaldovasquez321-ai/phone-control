@@ -11,12 +11,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
 from . import __version__, adb, server
 
 TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com(?![a-z0-9.-])")
+CONFIG_PATH = Path.home() / ".config" / "phone-control" / "config.env"
 
 RATE_LIMIT_HINT = (
     "Cloudflare limitó los túneles rápidos por IP (HTTP 429).\n"
@@ -316,6 +318,137 @@ def cmd_bot(args: argparse.Namespace) -> int:
     return 0
 
 
+def load_config(path: Path | None = None) -> dict[str, str]:
+    """Lee claves `clave=valor` de ~/.config/phone-control/config.env."""
+    path = Path(path) if path else CONFIG_PATH
+    values: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip().lower()] = value.strip().strip("'\"")
+    return values
+
+
+def _pump(label: str, proc: subprocess.Popen) -> None:
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(f"[{label}] {line.rstrip()}", flush=True)
+
+
+def _stop_handlers() -> dict:
+    def stop(signum, frame) -> None:
+        raise KeyboardInterrupt
+
+    previous = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, stop)
+        except (ValueError, OSError):
+            pass
+    return previous
+
+
+def _restore_handlers(previous: dict) -> None:
+    for sig, handler in previous.items():
+        try:
+            signal.signal(sig, handler)
+        except (ValueError, OSError):
+            pass
+
+
+def cmd_up(args: argparse.Namespace) -> int:
+    """Levanta el túnel y el bot juntos desde la configuración guardada."""
+    config = load_config()
+    try:
+        port = args.port or int(config.get("port") or 8765)
+    except ValueError:
+        print("Config inválida: 'port' debe ser un número.", file=sys.stderr)
+        return 1
+
+    panel_token = (
+        args.token
+        or config.get("panel_token")
+        or os.environ.get("PHONECTL_TOKEN")
+        or secrets.token_urlsafe(18)
+    )
+    bot_token = (
+        args.bot_token
+        or config.get("telegram_token")
+        or os.environ.get("PHONECTL_TELEGRAM_TOKEN")
+    )
+    allow = list(args.allow)
+    if not allow:
+        allow = [
+            int(chat)
+            for chat in config.get("telegram_allow", "").replace(" ", "").split(",")
+            if chat
+        ]
+
+    base = Path(__file__).resolve().parent.parent
+    procs: list[tuple[str, subprocess.Popen]] = []
+
+    def spawn(label: str, extra: list[str]) -> None:
+        command = [sys.executable, "-u", "-m", "phonecontrol", *extra]
+        proc = subprocess.Popen(
+            command,
+            cwd=str(base),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        procs.append((label, proc))
+        threading.Thread(target=_pump, args=(label, proc), daemon=True).start()
+
+    if not args.no_tunnel:
+        spawn("túnel", ["tunnel", "--port", str(port), "--token", panel_token])
+
+    if not args.no_bot:
+        if bot_token:
+            extra = ["bot", "--token", bot_token]
+            for chat in allow:
+                extra += ["--allow", str(chat)]
+            spawn("bot", extra)
+        else:
+            print(
+                "[bot] Omitido: falta TELEGRAM_TOKEN. Creá el bot con @BotFather "
+                "y guardá el token en " + str(CONFIG_PATH)
+            )
+
+    if not procs:
+        print("Nada para iniciar (usaste --no-tunnel y --no-bot).")
+        return 1
+
+    print(f"[panel] Token del panel: {panel_token}", flush=True)
+    print("[up] Ctrl+C para cerrar todo.", flush=True)
+    previous = _stop_handlers()
+    try:
+        while any(proc.poll() is None for _, proc in procs):
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("\n[up] Cerrando…", flush=True)
+    finally:
+        for _, proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+        for _, proc in procs:
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        _restore_handlers(previous)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pc",
@@ -351,6 +484,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="chat id autorizado (repetible)",
     )
     p.set_defaults(func=cmd_bot)
+
+    p = sub.add_parser(
+        "up", help="levantar túnel + bot con la configuración guardada"
+    )
+    p.add_argument("--port", type=int)
+    p.add_argument("--token", help="token del panel")
+    p.add_argument("--bot-token", help="token de @BotFather")
+    p.add_argument(
+        "--allow",
+        action="append",
+        type=int,
+        default=[],
+        metavar="CHAT_ID",
+        help="chat id autorizado (repetible)",
+    )
+    p.add_argument("--no-tunnel", action="store_true")
+    p.add_argument("--no-bot", action="store_true")
+    p.set_defaults(func=cmd_up)
 
     sub.add_parser("status", help="estado del dispositivo").set_defaults(
         func=cmd_status

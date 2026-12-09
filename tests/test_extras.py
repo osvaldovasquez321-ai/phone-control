@@ -127,6 +127,37 @@ class CliParserTest(unittest.TestCase):
         self.assertEqual(args.allow, [1, 2])
         self.assertIs(args.func, cli.cmd_bot)
 
+    def test_up_flags(self):
+        args = cli.build_parser().parse_args(
+            ["up", "--no-tunnel", "--allow", "42"]
+        )
+        self.assertTrue(args.no_tunnel)
+        self.assertFalse(args.no_bot)
+        self.assertEqual(args.allow, [42])
+        self.assertIs(args.func, cli.cmd_up)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_reads_pairs_and_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.env"
+            path.write_text(
+                "# comentario\n"
+                "port=8765\n"
+                "panel_token='secreto'\n"
+                "\n"
+                'telegram_allow="1,2"\n'
+                "sin_igual\n"
+            )
+            config = cli.load_config(path)
+        self.assertEqual(config["port"], "8765")
+        self.assertEqual(config["panel_token"], "secreto")
+        self.assertEqual(config["telegram_allow"], "1,2")
+        self.assertNotIn("sin_igual", config)
+
+    def test_missing_file_is_empty(self):
+        self.assertEqual(cli.load_config(Path("/no/existe/env")), {})
+
 
 if __name__ == "__main__":
     unittest.main()

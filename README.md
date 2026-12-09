@@ -171,6 +171,33 @@ termux-wake-lock
 nohup python pc.py bot --token ... --allow ... > bot.log 2>&1 &
 ```
 
+## 6. Todo junto: `pc.py up`
+
+Guardá las credenciales una vez y arrancá túnel + bot con un comando:
+
+```bash
+mkdir -p ~/.config/phone-control
+cp scripts/config.example.env ~/.config/phone-control/config.env
+chmod 600 ~/.config/phone-control/config.env
+# editá config.env y completá telegram_token (y panel_token si querés)
+python pc.py up
+```
+
+`pc.py up` lee `port`, `panel_token`, `telegram_token` y `telegram_allow` de
+`~/.config/phone-control/config.env`, levanta el túnel y el bot en paralelo,
+prefija los logs con `[túnel]` / `[bot]` y cierra todo con `Ctrl+C`.
+
+Variantes:
+
+```bash
+python pc.py up --no-tunnel          # solo bot + panel local
+python pc.py up --no-bot             # solo túnel + panel
+python pc.py up --allow 123456789    # fuerza el chat autorizado
+```
+
+Los valores también se pueden pasar por entorno:
+`PHONECTL_TOKEN`, `PHONECTL_TELEGRAM_TOKEN`.
+
 ## Uso por CLI
 
 ```bash
@@ -274,7 +301,8 @@ phone-control/
 │   ├── pair.sh
 │   ├── connect.sh
 │   ├── install-cloudflared.sh
-│   └── tunnel.sh
+│   ├── tunnel.sh
+│   └── config.example.env
 ├── tests/
 │   ├── test_api.py           # API con un adb falso
 │   └── test_extras.py        # túnel, Telegram y push

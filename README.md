@@ -283,7 +283,7 @@ curl -H "X-Auth-Token: mi-token" -H "Content-Type: application/json" \
 | Funciona en el teléfono pero no desde la PC | Usar `--host 0.0.0.0`, misma red Wi-Fi, firewall, y el token. |
 | `Connection refused` en `adb connect` | Puerto viejo: volver a mirar la IP:PUERTO actual o usar `scripts/connect.sh`. |
 | `quick tunnel provisioning failed with status 429` | Cloudflare limita los túneles rápidos por IP. Esperá unos minutos, o usá un túnel con nombre o Tailscale. |
-| El enlace público no abre al instante | El túnel puede tardar unos segundos en propagarse y algunos routers no permiten salir y volver por el mismo hostname (hairpin). Probá desde otra red. |
+| El enlace público no abre al instante | El túnel puede tardar hasta un minuto en que el hostname resuelva por DNS. Algunos routers además no permiten salir y volver por el mismo hostname (hairpin): probá desde otra red. |
 
 ## Estructura
 

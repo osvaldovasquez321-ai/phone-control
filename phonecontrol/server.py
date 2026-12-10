@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import atexit
+import base64
 import hmac
 import json
 import mimetypes
@@ -13,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, backend as adb
+from . import __version__, backend as adb, terminal
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_BODY = 64 * 1024
@@ -90,6 +92,11 @@ class Handler(BaseHTTPRequestHandler):
             ("POST", "/api/text"): self._text_input,
             ("POST", "/api/key"): self._key,
             ("POST", "/api/launch"): self._launch,
+            ("POST", "/api/terminal/open"): self._terminal_open,
+            ("POST", "/api/terminal/input"): self._terminal_input,
+            ("POST", "/api/terminal/resize"): self._terminal_resize,
+            ("POST", "/api/terminal/close"): self._terminal_close,
+            ("GET", "/api/terminal/read"): self._terminal_read,
         }
         handler = routes.get((method, path))
         if handler is None:
@@ -152,6 +159,89 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "'package' no es un nombre de paquete válido")
         self._json({"ok": True, "result": adb.launch(package)})
 
+    # ------------------------------------------------------------- terminal
+    def _require_terminal(self) -> None:
+        if not getattr(self.server, "allow_terminal", False):
+            raise HttpError(
+                403,
+                "terminal web deshabilitada. Agregá web_terminal=1 a la "
+                "config o arrancá con --terminal.",
+            )
+
+    def _terminal_session(self, session_id: str) -> terminal.Session:
+        try:
+            return self.server.terminals.get(session_id)  # type: ignore[attr-defined]
+        except terminal.TerminalError as exc:
+            raise HttpError(410, str(exc)) from exc
+
+    def _terminal_open(self) -> None:
+        self._require_terminal()
+        body = self._body()
+        cols = body.get("cols", 80)
+        rows = body.get("rows", 24)
+        if not isinstance(cols, int) or not isinstance(rows, int):
+            raise HttpError(400, "'cols' y 'rows' deben ser enteros")
+        try:
+            session = self.server.terminals.create(cols, rows)  # type: ignore[attr-defined]
+        except terminal.TerminalError as exc:
+            raise HttpError(503, str(exc)) from exc
+        self._json({"ok": True, "id": session.id, "cols": session.cols, "rows": session.rows})
+
+    def _terminal_input(self) -> None:
+        self._require_terminal()
+        body = self._body()
+        session = self._terminal_session(str(body.get("id") or ""))
+        data = body.get("data")
+        if not isinstance(data, str):
+            raise HttpError(400, "'data' debe ser un string")
+        raw = data.encode("utf-8")
+        if len(raw) > 8192:
+            raise HttpError(413, "entrada demasiado grande")
+        try:
+            session.write(raw)
+        except terminal.TerminalError as exc:
+            raise HttpError(410, str(exc)) from exc
+        self._json({"ok": True})
+
+    def _terminal_read(self) -> None:
+        self._require_terminal()
+        query = parse_qs(urlparse(self.path).query)
+        session = self._terminal_session((query.get("id") or [""])[0])
+        try:
+            since = int((query.get("since") or ["0"])[0])
+        except ValueError as exc:
+            raise HttpError(400, "'since' debe ser un entero") from exc
+        data, cursor, alive, lost = session.read(max(0, since))
+        self._json(
+            {
+                "ok": True,
+                "data": base64.b64encode(data).decode("ascii"),
+                "cursor": cursor,
+                "alive": alive,
+                "lost": lost,
+            }
+        )
+
+    def _terminal_resize(self) -> None:
+        self._require_terminal()
+        body = self._body()
+        session = self._terminal_session(str(body.get("id") or ""))
+        cols = body.get("cols")
+        rows = body.get("rows")
+        if not isinstance(cols, int) or not isinstance(rows, int):
+            raise HttpError(400, "'cols' y 'rows' deben ser enteros")
+        session.resize(cols, rows)
+        self._json({"ok": True})
+
+    def _terminal_close(self) -> None:
+        self._require_terminal()
+        body = self._body()
+        session_id = str(body.get("id") or "")
+        if not session_id:
+            raise HttpError(400, "'id' es obligatorio")
+        self.server.terminals.close(session_id)  # type: ignore[attr-defined]
+        self._json({"ok": True})
+
     # -------------------------------------------------------------- helpers
     def _body(self) -> dict:
         try:
@@ -182,10 +272,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path: str) -> None:
         name = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
-        if "/" in name or name.startswith(".") or not name:
+        if not name or any(part.startswith(".") or part in ("", "..") for part in name.split("/")):
             raise HttpError(404, "no encontrado")
-        file = (WEB_DIR / name).resolve()
-        if file.parent != WEB_DIR.resolve() or not file.is_file():
+        root = WEB_DIR.resolve()
+        file = (root / name).resolve()
+        if file.parent != root and root not in file.parents:
+            raise HttpError(404, "no encontrado")
+        if not file.is_file():
             raise HttpError(404, "no encontrado")
         ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype == "application/javascript":
@@ -218,10 +311,18 @@ class Handler(BaseHTTPRequestHandler):
         super().log_message(fmt, *args)
 
 
-def make_server(host: str, port: int, token: str | None = None) -> ThreadingHTTPServer:
+def make_server(
+    host: str,
+    port: int,
+    token: str | None = None,
+    allow_terminal: bool = False,
+) -> ThreadingHTTPServer:
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     httpd.token = token  # type: ignore[attr-defined]
+    httpd.allow_terminal = allow_terminal  # type: ignore[attr-defined]
+    httpd.terminals = terminal.TerminalManager()  # type: ignore[attr-defined]
+    atexit.register(httpd.terminals.close_all)  # type: ignore[attr-defined]
     return httpd
 
 

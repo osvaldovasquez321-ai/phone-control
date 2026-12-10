@@ -308,6 +308,182 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) schedule(100);
 });
 
+/* -------------------------------------------------------------- terminal */
+
+const termPane = $('#terminal-pane');
+let term = null;
+let fitAddon = null;
+let termId = null;
+let termCursor = 0;
+let termTimer = null;
+let termOpening = false;
+
+function termStatus(text, kind) {
+  const el = $('#term-status');
+  el.textContent = text;
+  el.style.color = kind === 'ok' ? 'var(--accent)' : kind === 'bad' ? 'var(--danger)' : '';
+}
+
+function ensureTerm() {
+  if (term) return;
+  if (typeof Terminal === 'undefined' || typeof FitAddon === 'undefined') {
+    termStatus('no se pudo cargar xterm', 'bad');
+    return;
+  }
+  term = new Terminal({
+    cursorBlink: true,
+    fontFamily: 'ui-monospace, "JetBrains Mono", "Fira Code", monospace',
+    fontSize: 13,
+    scrollback: 5000,
+    theme: {
+      background: '#000000',
+      foreground: '#e6edf3',
+      cursor: '#3fb950',
+      selectionBackground: '#264f78',
+    },
+  });
+  fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open($('#terminal'));
+  term.onData((data) => {
+    if (!termId) return;
+    api('/api/terminal/input', {
+      method: 'POST',
+      body: JSON.stringify({ id: termId, data }),
+    }).catch((err) => {
+      if (err.message !== 'token requerido') termStatus(err.message, 'bad');
+    });
+  });
+  term.onResize(({ cols, rows }) => {
+    if (!termId) return;
+    api('/api/terminal/resize', {
+      method: 'POST',
+      body: JSON.stringify({ id: termId, cols, rows }),
+    }).catch(() => {});
+  });
+  window.addEventListener('resize', () => {
+    if (!termPane.hidden) fitNow();
+  });
+}
+
+function fitNow() {
+  if (!fitAddon || termPane.hidden) return;
+  try {
+    fitAddon.fit();
+  } catch (err) {
+    /* el panel todavía no tiene tamaño */
+  }
+}
+
+function stopPolling() {
+  clearTimeout(termTimer);
+  termTimer = null;
+}
+
+async function openTermSession() {
+  if (termOpening) return;
+  ensureTerm();
+  if (!term) return;
+  if (termId) {
+    termStatus('conectado', 'ok');
+    term.focus();
+    pollTerminal();
+    return;
+  }
+  termOpening = true;
+  termStatus('conectando…');
+  try {
+    const data = await api('/api/terminal/open', {
+      method: 'POST',
+      body: JSON.stringify({ cols: term.cols || 80, rows: term.rows || 24 }),
+    });
+    termId = data.id;
+    termCursor = 0;
+    term.reset();
+    termStatus('conectado', 'ok');
+    term.focus();
+    pollTerminal();
+  } catch (err) {
+    termStatus(err.message, 'bad');
+    if (err.message !== 'token requerido') toast(err.message);
+  } finally {
+    termOpening = false;
+  }
+}
+
+async function pollTerminal() {
+  stopPolling();
+  if (!termId || termPane.hidden) return;
+  try {
+    const data = await api(
+      `/api/terminal/read?id=${encodeURIComponent(termId)}&since=${termCursor}`
+    );
+    if (data.data) {
+      const raw = atob(data.data);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      term.write(bytes);
+    }
+    if (data.lost) term.write('\r\n[se perdió parte de la salida]\r\n');
+    termCursor = data.cursor;
+    if (!data.alive) {
+      termStatus('sesión terminada');
+      termId = null;
+      return;
+    }
+  } catch (err) {
+    if (err.message === 'token requerido') {
+      termStatus('token requerido', 'bad');
+      return;
+    }
+    termStatus(err.message, 'bad');
+  }
+  termTimer = setTimeout(pollTerminal, 120);
+}
+
+async function closeTermSession(silent) {
+  stopPolling();
+  const id = termId;
+  termId = null;
+  termCursor = 0;
+  if (id) {
+    try {
+      await api('/api/terminal/close', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+    } catch (err) {
+      if (!silent && err.message !== 'token requerido') toast(err.message);
+    }
+  }
+  if (term) term.reset();
+  termStatus('desconectado');
+}
+
+function showTerminal() {
+  termPane.hidden = false;
+  ensureTerm();
+  requestAnimationFrame(() => {
+    fitNow();
+    if (term) term.focus();
+  });
+  if (termId) pollTerminal();
+  else openTermSession();
+}
+
+function hideTerminal() {
+  stopPolling();
+  termPane.hidden = true;
+}
+
+$('#btn-terminal').addEventListener('click', showTerminal);
+$('#btn-term-back').addEventListener('click', hideTerminal);
+$('#btn-term-close').addEventListener('click', () => closeTermSession(false));
+$('#btn-term-open').addEventListener('click', async () => {
+  await closeTermSession(true);
+  await openTermSession();
+});
+
 /* ------------------------------------------------------------------- init */
 
 (async function init() {

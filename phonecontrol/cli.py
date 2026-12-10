@@ -216,11 +216,21 @@ def _mdns_addresses() -> list[str]:
     return found
 
 
+def _truthy(value: object) -> bool:
+    return str(value or "").strip().lower() in ("1", "true", "si", "sí", "yes", "on")
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     token = args.token or os.environ.get("PHONECTL_TOKEN")
     token = server.ensure_token(args.host, token)
+    config = load_config()
+    allow_terminal = (
+        bool(getattr(args, "terminal", False))
+        or _truthy(config.get("web_terminal"))
+        or _truthy(os.environ.get("PHONECTL_WEB_TERMINAL"))
+    )
     try:
-        httpd = server.make_server(args.host, args.port, token)
+        httpd = server.make_server(args.host, args.port, token, allow_terminal)
     except OSError as exc:
         print(f"No pude abrir {args.host}:{args.port}: {exc}", file=sys.stderr)
         return 1
@@ -228,6 +238,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     local_url = f"http://127.0.0.1:{port}/"
     print(f"Panel listo: {local_url}")
     print(f"Backend: {backend.mode()}")
+    if allow_terminal:
+        print("Terminal web: ACTIVADA (quien tenga el token obtiene un shell).")
     if args.host in ("0.0.0.0", "::"):
         print(f"En la red local: http://{server.lan_ip()}:{port}/")
     if token:
@@ -280,8 +292,14 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
         or os.environ.get("PHONECTL_TOKEN")
         or secrets.token_urlsafe(18)
     )
+    config = load_config()
+    allow_terminal = (
+        bool(getattr(args, "terminal", False))
+        or _truthy(config.get("web_terminal"))
+        or _truthy(os.environ.get("PHONECTL_WEB_TERMINAL"))
+    )
     try:
-        httpd = server.make_server("127.0.0.1", args.port, token)
+        httpd = server.make_server("127.0.0.1", args.port, token, allow_terminal)
     except OSError as exc:
         print(f"No pude abrir 127.0.0.1:{args.port}: {exc}", file=sys.stderr)
         return 1
@@ -289,6 +307,8 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     print(f"Panel local: http://127.0.0.1:{port}/", flush=True)
     print(f"Proveedor del túnel: {label}", flush=True)
+    if allow_terminal:
+        print("Terminal web: ACTIVADA (protegida por el token).", flush=True)
 
     if provider == "ngrok":
         command = _ngrok_command(binary, port, ngrok_token)
@@ -496,6 +516,11 @@ def cmd_up(args: argparse.Namespace) -> int:
         or config.get("ngrok_token")
         or os.environ.get("PHONECTL_NGROK_TOKEN")
     )
+    allow_terminal = (
+        bool(getattr(args, "terminal", False))
+        or _truthy(config.get("web_terminal"))
+        or _truthy(os.environ.get("PHONECTL_WEB_TERMINAL"))
+    )
 
     base = Path(__file__).resolve().parent.parent
     procs: list[tuple[str, subprocess.Popen]] = []
@@ -525,6 +550,8 @@ def cmd_up(args: argparse.Namespace) -> int:
         ]
         if provider == "ngrok" and ngrok_token:
             extra += ["--ngrok-token", ngrok_token]
+        if allow_terminal:
+            extra += ["--terminal"]
         spawn("túnel", extra)
 
     if not args.no_bot:
@@ -545,6 +572,12 @@ def cmd_up(args: argparse.Namespace) -> int:
 
     print(f"[panel] Token del panel: {panel_token}", flush=True)
     print(f"[panel] Backend: {backend.mode()}", flush=True)
+    if allow_terminal:
+        print(
+            "[panel] Terminal web: ACTIVADA. Quien tenga el token puede "
+            "ejecutar cualquier comando.",
+            flush=True,
+        )
     if backend.mode() == "accessibility" and not (
         config.get("access_token") or os.environ.get("PHONECTL_ACCESS_TOKEN")
     ):
@@ -591,6 +624,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--token", help="token de acceso (o variable PHONECTL_TOKEN)")
+    p.add_argument(
+        "--terminal",
+        action="store_true",
+        help="habilitar la terminal web (shell protegido por el token)",
+    )
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser(
@@ -607,6 +645,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ngrok-token",
         help="authtoken de ngrok (o ngrok_token en la config)",
+    )
+    p.add_argument(
+        "--terminal",
+        action="store_true",
+        help="habilitar la terminal web (shell protegido por el token)",
     )
     p.set_defaults(func=cmd_tunnel)
 
@@ -646,6 +689,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ngrok-token",
         help="authtoken de ngrok (o ngrok_token en la config)",
+    )
+    p.add_argument(
+        "--terminal",
+        action="store_true",
+        help="habilitar la terminal web (shell protegido por el token)",
     )
     p.set_defaults(func=cmd_up)
 

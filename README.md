@@ -32,6 +32,8 @@ No es una herramienta de acceso encubierto.
   foto, la guarda en `Download` del teléfono.
 - **Entrar por SSH** al teléfono (red local o Tailscale) para usar la terminal,
   `scp` y `sftp`, solo con clave pública.
+- **Terminal web opcional** en el panel: un shell dentro de Termux desde el
+  navegador, protegido por el token y apagado por defecto.
 
 ## Cómo funciona
 
@@ -342,8 +344,8 @@ La IP cambia según la red; el script la imprime al terminar.
 - **ngrok:** el plan gratis exige tarjeta para túneles TCP (`ERR_NGROK_8013`).
   Si agregás una, ejecutá `bash scripts/ssh-tunnel.sh`.
 - **Tailscale (recomendado, gratis y sin tarjeta):** instalá Tailscale en el
-  teléfono y en la PC, iniciá sesión con la misma cuenta y usá la IP `100.x`
-  que muestra la app:
+  teléfono y en el otro dispositivo, iniciá sesión con la misma cuenta y usá la
+  IP `100.x` que muestra la app:
 
 ```bash
 ssh -p 8022 u0_a413@100.x.y.z
@@ -357,6 +359,35 @@ No abre puertos a internet: solo entran tus dispositivos de la red Tailscale.
 - El servicio escucha en `0.0.0.0:8022`; en redes públicas usá Tailscale.
 - Para apagarlo: `kill "$(cat ~/.ssh/phonecontrol_sshd.pid)"`.
 - Android puede matar Termux: usá `termux-wake-lock`.
+
+## 8. Terminal web (opcional)
+
+El panel incluye una terminal (xterm.js) que abre un shell real dentro de
+Termux, útil si no tenés otra PC: entrás desde el navegador de cualquier
+dispositivo.
+
+Viene **apagada**. Para activarla:
+
+```bash
+python pc.py serve --terminal          # sesión suelta
+python pc.py up --terminal             # panel + túnel + bot
+```
+
+o agregá `web_terminal=1` a `~/.config/phone-control/config.env`.
+
+En el panel tocá **Terminal**. Botones: *Nueva sesión*, *Cerrar sesión* y
+*Volver*. Quedan como máximo 2 sesiones y se cierran solas tras 30 minutos
+inactivas.
+
+Advertencias:
+
+- Quien tenga el token del panel puede ejecutar **cualquier comando** como el
+  usuario de Termux. No es lo mismo que el panel de toques: es un shell.
+- Si expusiste la terminal por el enlace público (ngrok/Cloudflare), cualquiera
+  que consiga ese enlace y el token entra. Para uso remoto preferí Tailscale:
+  `http://100.x.y.z:8765/?token=...` sin abrir nada a internet.
+- El shell arranca con un entorno limpio: no hereda `panel_token`,
+  `telegram_token` ni el authtoken de ngrok.
 
 ## Uso por CLI
 
